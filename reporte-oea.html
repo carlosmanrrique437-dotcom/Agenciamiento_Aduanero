@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agente Reporte OEA | Excel Dinámico</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <style>
+    :root {
+      --primary: #8b0000;
+      --primary-hover: #6d0000;
+      --accent: #1d4ed8;
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --ok: #15803d;
+      --warn: #b45309;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 24px; line-height: 1.5; }
+    .container { max-width: 1280px; margin: 0 auto; }
+    header {
+      background: linear-gradient(135deg, #7f0000, #a51c1c);
+      color: #fff; padding: 24px 28px; border-radius: 14px;
+      margin-bottom: 22px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      box-shadow: 0 8px 24px rgba(139,0,0,0.18);
+    }
+    header h1 { font-size: 1.55rem; font-weight: 700; }
+    header p { font-size: 0.92rem; opacity: 0.9; margin-top: 4px; }
+    .nav-link {
+      color: #fff; text-decoration: none; border: 1px solid rgba(255,255,255,0.4);
+      padding: 8px 14px; border-radius: 8px; font-size: 0.88rem; transition: 0.2s;
+    }
+    .nav-link:hover { background: rgba(255,255,255,0.15); }
+    .card {
+      background: var(--card); border-radius: 14px; padding: 24px;
+      border: 1px solid var(--border); box-shadow: 0 2px 10px rgba(0,0,0,0.03);
+      margin-bottom: 20px;
+    }
+    .dropzone {
+      border: 2px dashed #cbd5e1; border-radius: 12px; padding: 40px 20px;
+      text-align: center; cursor: pointer; transition: 0.2s; background: #fafafa;
+    }
+    .dropzone:hover, .dropzone.dragover { border-color: var(--primary); background: #fff5f5; }
+    .dropzone input { display: none; }
+    .dropzone strong { display: block; font-size: 1.05rem; margin-bottom: 6px; }
+    .dropzone span { color: var(--muted); font-size: 0.9rem; }
+    .controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 18px; }
+    .btn {
+      border: none; border-radius: 9px; padding: 11px 20px; font-size: 0.94rem;
+      font-weight: 600; cursor: pointer; transition: 0.2s; display: inline-flex; align-items: center; gap: 8px;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-secondary { background: #e5e7eb; color: #111827; }
+    .btn-secondary:hover:not(:disabled) { background: #d1d5db; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    select, input[type="text"] {
+      padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.92rem;
+    }
+    .stats-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 18px;
+    }
+    .stat {
+      background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+    }
+    .stat label { display: block; font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat value { display: block; font-size: 1.35rem; font-weight: 700; margin-top: 4px; color: #111827; }
+    .checklist { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; }
+    .checklist li { font-size: 0.88rem; padding: 8px 12px; border-radius: 8px; background: #f0fdf4; color: var(--ok); border: 1px solid #bbf7d0; }
+    .checklist li.warn { background: #fffbeb; color: var(--warn); border-color: #fde68a; }
+    .table-wrap { overflow-x: auto; max-height: 440px; border: 1px solid var(--border); border-radius: 10px; margin-top: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; white-space: nowrap; }
+    th { background: var(--primary); color: #fff; padding: 10px 12px; position: sticky; top: 0; text-align: center; z-index: 2; }
+    td { padding: 8px 12px; border-bottom: 1px solid #e5e7eb; }
+    tbody tr:nth-child(even) { background: #ebf3fa; }
+    tbody tr:nth-child(odd) { background: #ffffff; }
+    .badge-ok { background: #dcfce7; color: #166534; padding: 2px 8px; border-radius: 999px; font-weight: 700; }
+    .badge-err { background: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+    .hidden { display: none; }
+    .status-msg { margin-top: 12px; font-size: 0.9rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Generador de Reporte OEA</h1>
+        <p>Extracción estricta, fórmulas dinámicas recalculables, auditoría automática (ERRORES) y hoja CONSOLIDADO.</p>
+      </div>
+      <a class="nav-link" href="./index.html">← Volver al menú</a>
+    </header>
+
+    <div class="card">
+      <div id="dropzone" class="dropzone">
+        <input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm,.csv" />
+        <strong>Arrastra aquí tu archivo Excel de origen o haz clic para seleccionarlo</strong>
+        <span>Procesamiento 100 % local en tu navegador · Compatible con .xlsx y .xls</span>
+      </div>
+
+      <div id="sheetControls" class="controls hidden">
+        <label for="sheetSelect" style="font-size:0.9rem;font-weight:600;">Hoja origen:</label>
+        <select id="sheetSelect"></select>
+        <button id="processBtn" class="btn btn-primary">Procesar y Validar</button>
+        <button id="downloadBtn" class="btn btn-secondary" disabled>⬇ Descargar Excel OEA (.xlsx)</button>
+      </div>
+      <div id="statusMsg" class="status-msg"></div>
+    </div>
+
+    <div id="resultsSection" class="hidden">
+      <div class="card">
+        <h2 style="font-size:1.1rem;margin-bottom:14px;">Resumen y Validaciones Previas</h2>
+        <div class="stats-grid">
+          <div class="stat"><label>Registros Procesados</label><value id="statRows">0</value></div>
+          <div class="stat"><label>Nombre Hoja OEA</label><value id="statSheet">-</value></div>
+          <div class="stat"><label>Filas OK (Sin Vacíos)</label><value id="statOk">0</value></div>
+          <div class="stat"><label>Filas con Campos Vacíos</label><value id="statErr">0</value></div>
+          <div class="stat"><label>Referencias Únicas</label><value id="statRefs">0</value></div>
+          <div class="stat"><label>Sucursales Únicas</label><value id="statBranches">0</value></div>
+        </div>
+        <ul id="validationList" class="checklist"></ul>
+      </div>
+
+      <div class="card">
+        <h2 style="font-size:1.1rem;margin-bottom:6px;">Vista Previa (primeras 50 filas)</h2>
+        <p style="font-size:0.85rem;color:var(--muted);">En el archivo descargado, las columnas <b>Cif Pesos</b>, <b>Arancel + Iva</b>, <b>CIF + Arancel</b>, <b>ERRORES</b>, los <b>Totales</b> y toda la hoja <b>CONSOLIDADO</b> contienen fórmulas activas de Excel.</p>
+        <div class="table-wrap">
+          <table id="previewTable"></table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const MONTHS_ES = [
+    'ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO',
+    'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'
+  ];
+
+  const MEDIO_MAP = {
+    '1': 'IMPORTACIONES MARITIMAS',
+    '2': 'IMPORTACIONES Ferroviario',
+    '3': 'IMPORTACIONES TERRESTRES',
+    '4': 'IMPORTACIONES AEREAS'
+  };
+
+  const HEADERS = [
+    'Nro. DO',            // A (1)
+    'Servicio',           // B (2)
+    'Regional',           // C (3)
+    'Pedido',             // D (4)
+    'Tipo Declaración',   // E (5)
+    'No. Aceptación',     // F (6)
+    'Fecha Aceptación',   // G (7)
+    'Nro. Sticker',       // H (8)
+    'Fecha Pago Banco',   // I (9)
+    'Nro. Levante',       // J (10)
+    'Fecha Levante',      // K (11)
+    'Fob',                // L (12)
+    'Arancel',            // M (13)
+    'Iva',                // N (14)
+    'Valor Aduana',       // O (15)
+    'Cif Pesos',          // P (16) - FORMULA
+    'Arancel + Iva',      // Q (17) - FORMULA
+    'CIF + Arancel',      // R (18) - FORMULA
+    'Tasa de Cambio',     // S (19)
+    'Deposito',           // T (20)
+    'Cod. Deposito',      // U (21)
+    'Cantidad',           // V (22)
+    'Línea',              // W (23)
+    'Tipo Levante',       // X (24)
+    'C. Origen',          // Y (25)
+    'Nro. Factura',       // Z (26)
+    'Fecha Factura',      // AA (27)
+    'Modalidad',          // AB (28)
+    'Linea/referencia',   // AC (29)
+    'Compañía',           // AD (30)
+    'Agencia',            // AE (31)
+    'ERRORES'             // AF (32) - FORMULA DINAMICA
+  ];
+
+  const REQUIRED_SRC_COLS = [
+    'DO_IMP', 'MEDIO_TRANS', 'SUCURSAL', 'PEDIDO', 'TIPO_DECL', 'ACEPTACION',
+    'FECHA_ACEP', 'AUTOADHESIVO', 'FECHA_AUTOAD', 'LEVANTE', 'FECHA_LEV',
+    'FOB', 'LIQ_ARANCEL_PESOS', 'LIQ_IVA_PESOS', 'VALOR_ADUANA', 'TASA',
+    'DEPOSITO', 'DESCRIPCION_DEPOSITO', 'CANTIDAD', 'DESCRIPCION',
+    'TIPO_LEVANTE', 'ACUERDO', 'FACTURA', 'FECHA_FACTURA', 'MODALIDAD', 'IMPORTADOR'
+  ];
+
+  let workbookRaw = null;
+  let generatedBlob = null;
+  let generatedFilename = 'Reporte_OEA.xlsx';
+
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('fileInput');
+  const sheetControls = document.getElementById('sheetControls');
+  const sheetSelect = document.getElementById('sheetSelect');
+  const processBtn = document.getElementById('processBtn');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const statusMsg = document.getElementById('statusMsg');
+  const resultsSection = document.getElementById('resultsSection');
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  dropzone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+  });
+  fileInput.addEventListener('change', e => {
+    if (e.target.files.length) loadFile(e.target.files[0]);
+  });
+
+  function loadFile(file) {
+    statusMsg.textContent = `Leyendo "${file.name}"...`;
+    const reader = new FileReader();
+    reader.onload = e => {
+      try {
+        workbookRaw = XLSX.read(new Uint8Array(e.target.result), { type: 'array', raw: true });
+        sheetSelect.innerHTML = '';
+        workbookRaw.SheetNames.forEach(name => {
+          const opt = document.createElement('option');
+          opt.value = name;
+          opt.textContent = name;
+          sheetSelect.appendChild(opt);
+        });
+        sheetControls.classList.remove('hidden');
+        downloadBtn.disabled = true;
+        resultsSection.classList.add('hidden');
+        statusMsg.textContent = `Archivo "${file.name}" cargado. Selecciona la hoja y haz clic en "Procesar y Validar".`;
+      } catch (err) {
+        statusMsg.textContent = `Error al leer el archivo: ${err.message}`;
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function colToLetter(col) {
+    let temp = '', letter = '';
+    while (col > 0) {
+      temp = (col - 1) % 26;
+      letter = String.fromCharCode(temp + 65) + letter;
+      col = (col - temp - 1) / 26;
+    }
+    return letter;
+  }
+
+  function isEmpty(v) {
+    return v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
+  }
+
+  function cleanText(v) {
+    if (isEmpty(v)) return null;
+    const s = String(v).trim();
+    return s === '' ? null : s;
+  }
+
+  function parseNumber(v) {
+    if (isEmpty(v)) return null;
+    if (typeof v === 'number' && !isNaN(v)) return v;
+    let s = String(v).trim().replace(/[$\s]/g, '');
+    if (s === '') return null;
+    // Detecta formato europeo/latino (1.234,56) vs US (1,234.56)
+    if (/^\-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else if (/^\-?\d+,\d+$/.test(s)) {
+      s = s.replace(',', '.');
+    } else {
+      s = s.replace(/,/g, '');
+    }
+    const n = Number(s);
+    return isNaN(n) ? null : n;
+  }
+
+  function parseDateOnly(v) {
+    if (isEmpty(v)) return null;
+    if (typeof v === 'number' && v > 1) {
+      const d = XLSX.SSF.parse_date_code(v);
+      if (d && d.y && d.m && d.d) {
+        return new Date(Date.UTC(d.y, d.m - 1, d.d));
+      }
+    }
+    if (v instanceof Date && !isNaN(v.getTime())) {
+      return new Date(Date.UTC(v.getFullYear(), v.getMonth(), v.getDate()));
+    }
+    const str = String(v).trim().split(/\s+|T/)[0];
+    // YYYY-MM-DD o YYYY/MM/DD
+    let m = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    // DD/MM/YYYY o DD-MM-YYYY
+    m = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+    if (m) {
+      const year = m[3].length === 2 ? 2000 + (+m[3]) : +m[3];
+      return new Date(Date.UTC(year, +m[2] - 1, +m[1]));
+    }
+    return null;
+  }
+
+  function formatDateDisplay(d) {
+    if (!d) return '';
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const yyyy = d.getUTCFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  }
+
+  function mapServicio(val) {
+    if (isEmpty(val)) return null;
+    const key = String(val).trim().replace(/^0+/, '');
+    return MEDIO_MAP[key] || null;
+  }
+
+  function extractLineaVehiculo(desc) {
+    if (isEmpty(desc)) return 'completar información';
+    const regex = /PRODUCTO\s*\(\s*CLASE\s+DE\s+VEH[IÍ]CULO\s*\)/i;
+    return regex.test(String(desc)) ? 'VEHICULO' : 'completar información';
+  }
+
+  function extractLineaReferencia(desc) {
+    if (isEmpty(desc)) return null;
+    const match = String(desc).match(/L[IÍ]NEA\s+O\s+REFERENCIA\s*:\s*([^,\r\n]+)/i);
+    if (!match) return null;
+    const extracted = match[1].trim();
+    return extracted === '' ? null : extracted;
+  }
+
+  // Genera fórmula Excel universal 100% dinámica para la columna ERRORES (sin depender de TEXTJOIN)
+  function buildErroresFormula(rowNum) {
+    const parts = [];
+    for (let c = 1; c <= 31; c++) {
+      const L = colToLetter(c);
+      parts.push(`IF(TRIM(${L}${rowNum}&"")="","//"&$${L}$1,"")`);
+    }
+    const concatExpr = parts.join('&');
+    return `IF((${concatExpr})="","OK",MID(${concatExpr},3,9999))`;
+  }
+
+  processBtn.addEventListener('click', async () => {
+    if (!workbookRaw) return;
+    statusMsg.textContent = 'Transformando datos y generando archivo Excel con fórmulas dinámicas...';
+
+    try {
+      const sheetName = sheetSelect.value;
+      const wsRaw = workbookRaw.Sheets[sheetName];
+      const matrix = XLSX.utils.sheet_to_json(wsRaw, { header: 1, raw: true, defval: null });
+
+      if (!matrix || matrix.length < 2) {
+        statusMsg.textContent = 'La hoja seleccionada no contiene suficientes filas de datos.';
+        return;
+      }
+
+      // Mapear encabezados origen (normalizados a mayúsculas y sin espacios extremos)
+      const srcHeaders = matrix[0].map(h => String(h || '').trim().toUpperCase());
+      const colIndex = {};
+      srcHeaders.forEach((h, idx) => {
+        if (h && !(h in colIndex)) colIndex[h] = idx;
+      });
+
+      const missingCols = REQUIRED_SRC_COLS.filter(c => !(c in colIndex));
+      const getVal = (row, colName) => (colName in colIndex ? row[colIndex[colName]] : null);
+
+      // Filtrar filas completamente vacías del origen
+      const rawDataRows = matrix.slice(1).filter(r => r && r.some(cell => !isEmpty(cell)));
+
+      if (rawDataRows.length === 0) {
+        statusMsg.textContent = 'No se encontraron registros con datos en la hoja seleccionada.';
+        return;
+      }
+
+      // Determinar nombre de la hoja OEA desde la segunda línea (primera fila de datos) de FECHA_LEV
+      let refDate = parseDateOnly(getVal(rawDataRows[0], 'FECHA_LEV'));
+      if (!refDate) {
+        for (const r of rawDataRows) {
+          refDate = parseDateOnly(getVal(r, 'FECHA_LEV'));
+          if (refDate) break;
+        }
+      }
+      const oeaSheetName = refDate
+        ? `OEA ${MONTHS_ES[refDate.getUTCMonth()]} ${refDate.getUTCFullYear()}`
+        : 'OEA SIN FECHA';
+
+      // Transformar filas
+      const processedRows = [];
+      const refSet = new Set();
+      const branchSet = new Set();
+      let okCount = 0;
+      let errCount = 0;
+
+      for (const r of rawDataRows) {
+        const desc = getVal(r, 'DESCRIPCION');
+        const acuerdo = getVal(r, 'ACUERDO');
+        const fob = parseNumber(getVal(r, 'FOB'));
+        const arancel = parseNumber(getVal(r, 'LIQ_ARANCEL_PESOS'));
+        const iva = parseNumber(getVal(r, 'LIQ_IVA_PESOS'));
+        const valorAduana = parseNumber(getVal(r, 'VALOR_ADUANA'));
+        const tasa = parseNumber(getVal(r, 'TASA'));
+        const cantidad = parseNumber(getVal(r, 'CANTIDAD'));
+        const regional = cleanText(getVal(r, 'SUCURSAL'));
+        const lineaRef = extractLineaReferencia(desc);
+        const importador = cleanText(getVal(r, 'IMPORTADOR'));
+
+        const cifPesosPreview = (valorAduana !== null && tasa !== null) ? valorAduana * tasa : null;
+        const arancelIvaPreview = (arancel !== null && iva !== null) ? arancel + iva : null;
+        const cifArancelPreview = (arancel !== null && valorAduana !== null && tasa !== null) ? arancel + (tasa * valorAduana) : null;
+
+        const rowObj = [
+          cleanText(getVal(r, 'DO_IMP')),                    // A: Nro. DO
+          mapServicio(getVal(r, 'MEDIO_TRANS')),             // B: Servicio
+          regional,                                          // C: Regional
+          cleanText(getVal(r, 'PEDIDO')),                    // D: Pedido
+          cleanText(getVal(r, 'TIPO_DECL')),                 // E: Tipo Declaración
+          cleanText(getVal(r, 'ACEPTACION')),                // F: No. Aceptación
+          parseDateOnly(getVal(r, 'FECHA_ACEP')),            // G: Fecha Aceptación
+          cleanText(getVal(r, 'AUTOADHESIVO')),              // H: Nro. Sticker
+          parseDateOnly(getVal(r, 'FECHA_AUTOAD')),          // I: Fecha Pago Banco
+          cleanText(getVal(r, 'LEVANTE')),                   // J: Nro. Levante
+          parseDateOnly(getVal(r, 'FECHA_LEV')),             // K: Fecha Levante
+          fob,                                               // L: Fob
+          arancel,                                           // M: Arancel
+          iva,                                               // N: Iva
+          valorAduana,                                       // O: Valor Aduana
+          cifPesosPreview,                                   // P: Cif Pesos (fórmula en Excel)
+          arancelIvaPreview,                                 // Q: Arancel + Iva (fórmula en Excel)
+          cifArancelPreview,                                 // R: CIF + Arancel (fórmula en Excel)
+          tasa,                                              // S: Tasa de Cambio
+          cleanText(getVal(r, 'DEPOSITO')),                  // T: Deposito
+          cleanText(getVal(r, 'DESCRIPCION_DEPOSITO')),      // U: Cod. Deposito
+          cantidad,                                          // V: Cantidad
+          extractLineaVehiculo(desc),                        // W: Línea
+          cleanText(getVal(r, 'TIPO_LEVANTE')),              // X: Tipo Levante
+          isEmpty(acuerdo) ? 'NO' : 'SI',                    // Y: C. Origen
+          cleanText(getVal(r, 'FACTURA')),                   // Z: Nro. Factura
+          parseDateOnly(getVal(r, 'FECHA_FACTURA')),         // AA: Fecha Factura
+          cleanText(getVal(r, 'MODALIDAD')),                 // AB: Modalidad
+          lineaRef,                                          // AC: Linea/referencia
+          importador,                                        // AD: Compañía
+          importador                                         // AE: Agencia
+        ];
+
+        // Evaluación espejo para vista previa en pantalla (en Excel irá 100% con fórmula)
+        const emptyHeaders = [];
+        for (let i = 0; i < 31; i++) {
+          if (rowObj[i] === null || rowObj[i] === undefined || String(rowObj[i]).trim() === '') {
+            emptyHeaders.push(HEADERS[i]);
+          }
+        }
+        const errPreview = emptyHeaders.length === 0 ? 'OK' : emptyHeaders.join('//');
+        if (errPreview === 'OK') okCount++; else errCount++;
+
+        if (lineaRef) refSet.add(lineaRef);
+        if (regional) branchSet.add(regional);
+
+        processedRows.push({ values: rowObj, errPreview });
+      }
+
+      // === CONSTRUIR EXCEL CON EXCELJS ===
+      const wb = new ExcelJS.Workbook();
+      wb.creator = 'Agente Reporte OEA';
+      wb.created = new Date();
+      wb.calcProperties.fullCalcOnLoad = true;
+
+      const ws = wb.addWorksheet(oeaSheetName, {
+        views: [{ state: 'frozen', ySplit: 1 }]
+      });
+
+      const darkRedFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF8B0000' } };
+      const lightBlueFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCE6F1' } };
+      const whiteFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+      const totalFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F4F8' } };
+      const thinBorder = {
+        top: { style: 'thin', color: { argb: 'FFD1D5DB' } },
+        left: { style: 'thin', color: { argb: 'FFD1D5DB' } },
+        bottom: { style: 'thin', color: { argb: 'FFD1D5DB' } },
+        right: { style: 'thin', color: { argb: 'FFD1D5DB' } }
+      };
+
+      // Encabezados fila 1
+      const headerRow = ws.addRow(HEADERS);
+      headerRow.height = 28;
+      headerRow.eachCell(cell => {
+        cell.fill = darkRedFill;
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, name: 'Calibri', size: 11 };
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+        cell.border = thinBorder;
+      });
+
+      const dateColIndices = new Set([7, 9, 11, 27]); // G, I, K, AA
+      const currencyColIndices = new Set([12, 13, 14, 15, 16, 17, 18, 19]); // L..S
+      const intColIndices = new Set([22]); // V (Cantidad)
+
+      // Filas de datos con fórmulas dinámicas
+      processedRows.forEach((item, idx) => {
+        const excelRowNum = idx + 2;
+        const rowValues = [...item.values];
+
+        // Reemplazar columnas calculadas por fórmulas dinámicas Excel
+        rowValues[15] = { formula: `IF(AND(O${excelRowNum}<>"",S${excelRowNum}<>""),O${excelRowNum}*S${excelRowNum},"")` }; // P: Cif Pesos
+        rowValues[16] = { formula: `IF(AND(M${excelRowNum}<>"",N${excelRowNum}<>""),M${excelRowNum}+N${excelRowNum},"")` }; // Q: Arancel + Iva
+        rowValues[17] = { formula: `IF(AND(M${excelRowNum}<>"",O${excelRowNum}<>"",S${excelRowNum}<>""),M${excelRowNum}+(S${excelRowNum}*O${excelRowNum}),"")` }; // R: CIF + Arancel
+        rowValues[31] = { formula: buildErroresFormula(excelRowNum) }; // AF: ERRORES
+
+        const row = ws.addRow(rowValues);
+        const fill = idx % 2 === 1 ? lightBlueFill : whiteFill;
+
+        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+          cell.fill = fill;
+          cell.border = thinBorder;
+          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF111827' } };
+
+          if (dateColIndices.has(colNumber)) {
+            cell.numFmt = 'dd/mm/yyyy';
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+          } else if (currencyColIndices.has(colNumber)) {
+            cell.numFmt = '#,##0.00';
+            cell.alignment = { horizontal: 'right', vertical: 'middle' };
+          } else if (intColIndices.has(colNumber)) {
+            cell.numFmt = '#,##0';
+            cell.alignment = { horizontal: 'right', vertical: 'middle' };
+          } else {
+            cell.alignment = { horizontal: 'left', vertical: 'middle' };
+          }
+        });
+      });
+
+      // Fila de totalización al final de las columnas numéricas
+      const lastDataRow = processedRows.length + 1;
+      const totalRowNum = lastDataRow + 1;
+      const totalArr = new Array(32).fill(null);
+      totalArr[0] = 'TOTALES';
+
+      // Totalizar columnas numéricas: L(12), M(13), N(14), O(15), P(16), Q(17), R(18), V(22)
+      [12, 13, 14, 15, 16, 17, 18, 22].forEach(cIdx => {
+        const L = colToLetter(cIdx);
+        totalArr[cIdx - 1] = { formula: `SUM(${L}2:${L}${lastDataRow})` };
+      });
+
+      const totalRow = ws.addRow(totalArr);
+      totalRow.height = 24;
+      totalRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        cell.fill = totalFill;
+        cell.font = { bold: true, name: 'Calibri', size: 11, color: { argb: 'FF8B0000' } };
+        cell.border = {
+          top: { style: 'medium', color: { argb: 'FF8B0000' } },
+          bottom: { style: 'double', color: { argb: 'FF8B0000' } },
+          left: { style: 'thin', color: { argb: 'FFD1D5DB' } },
+          right: { style: 'thin', color: { argb: 'FFD1D5DB' } }
+        };
+        if (currencyColIndices.has(colNumber)) cell.numFmt = '#,##0.00';
+        if (intColIndices.has(colNumber)) cell.numFmt = '#,##0';
+      });
+
+      // AutoFiltro sobre el rango editable de datos (sin atrapar fila de totales)
+      ws.autoFilter = {
+        from: { row: 1, column: 1 },
+        to: { row: lastDataRow, column: 32 }
+      };
+
+      // Autoajuste de anchos de columna
+      HEADERS.forEach((h, i) => {
+        let maxLen = h.length + 4;
+        processedRows.forEach(r => {
+          let val = i === 31 ? r.errPreview : r.values[i];
+          if (val instanceof Date) val = formatDateDisplay(val);
+          else if (typeof val === 'number') val = val.toLocaleString('es-CO', { maximumFractionDigits: 2 });
+          const len = val ? String(val).length + 3 : 0;
+          if (len > maxLen) maxLen = len;
+        });
+        ws.getColumn(i + 1).width = Math.min(Math.max(maxLen, 13), 48);
+      });
+
+      // === SEGUNDA HOJA: CONSOLIDADO (100 % DINÁMICA CON SUMIF) ===
+      const wsCons = wb.addWorksheet('CONSOLIDADO');
+      const safeOeaName = `'${oeaSheetName.replace(/'/g, "''")}'`;
+
+      // Títulos de sección
+      wsCons.mergeCells('A1:B1');
+      wsCons.getCell('A1').value = 'CONSOLIDADO POR LÍNEA / REFERENCIA';
+      wsCons.getCell('A1').fill = darkRedFill;
+      wsCons.getCell('A1').font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 12 };
+      wsCons.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+      wsCons.mergeCells('D1:E1');
+      wsCons.getCell('D1').value = 'CONSOLIDADO POR SUCURSAL (REGIONAL)';
+      wsCons.getCell('D1').fill = darkRedFill;
+      wsCons.getCell('D1').font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 12 };
+      wsCons.getCell('D1').alignment = { horizontal: 'center', vertical: 'middle' };
+      wsCons.getRow(1).height = 26;
+
+      // Subencabezados fila 2
+      const subHeaders = [
+        { cell: 'A2', text: 'Linea/referencia' },
+        { cell: 'B2', text: 'Total Unidades (Cantidad)' },
+        { cell: 'D2', text: 'Sucursal (Regional)' },
+        { cell: 'E2', text: 'Total Unidades (Cantidad)' }
+      ];
+      subHeaders.forEach(h => {
+        const c = wsCons.getCell(h.cell);
+        c.value = h.text;
+        c.fill = darkRedFill;
+        c.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+        c.alignment = { horizontal: 'center', vertical: 'middle' };
+        c.border = thinBorder;
+      });
+      wsCons.getRow(2).height = 22;
+
+      const sortedRefs = Array.from(refSet).sort((a, b) => a.localeCompare(b, 'es'));
+      const sortedBranches = Array.from(branchSet).sort((a, b) => a.localeCompare(b, 'es'));
+
+      // Tabla 1: Referencias (col AC -> col V)
+      sortedRefs.forEach((ref, i) => {
+        const rNum = i + 3;
+        const cA = wsCons.getCell(`A${rNum}`);
+        const cB = wsCons.getCell(`B${rNum}`);
+        cA.value = ref;
+        cB.value = { formula: `SUMIF(${safeOeaName}!$AC$2:$AC$${lastDataRow},A${rNum},${safeOeaName}!$V$2:$V$${lastDataRow})` };
+        const fill = i % 2 === 1 ? lightBlueFill : whiteFill;
+        [cA, cB].forEach(c => { c.fill = fill; c.border = thinBorder; });
+        cB.numFmt = '#,##0';
+      });
+      const refTotalRow = sortedRefs.length + 3;
+      wsCons.getCell(`A${refTotalRow}`).value = 'TOTAL GENERAL';
+      wsCons.getCell(`B${refTotalRow}`).value = sortedRefs.length > 0
+        ? { formula: `SUM(B3:B${refTotalRow - 1})` }
+        : 0;
+      [`A${refTotalRow}`, `B${refTotalRow}`].forEach(addr => {
+        const c = wsCons.getCell(addr);
+        c.fill = totalFill;
+        c.font = { bold: true, color: { argb: 'FF8B0000' } };
+        c.border = thinBorder;
+      });
+      wsCons.getCell(`B${refTotalRow}`).numFmt = '#,##0';
+
+      // Tabla 2: Sucursales (col C -> col V)
+      sortedBranches.forEach((br, i) => {
+        const rNum = i + 3;
+        const cD = wsCons.getCell(`D${rNum}`);
+        const cE = wsCons.getCell(`E${rNum}`);
+        cD.value = br;
+        cE.value = { formula: `SUMIF(${safeOeaName}!$C$2:$C$${lastDataRow},D${rNum},${safeOeaName}!$V$2:$V$${lastDataRow})` };
+        const fill = i % 2 === 1 ? lightBlueFill : whiteFill;
+        [cD, cE].forEach(c => { c.fill = fill; c.border = thinBorder; });
+        cE.numFmt = '#,##0';
+      });
+      const brTotalRow = sortedBranches.length + 3;
+      wsCons.getCell(`D${brTotalRow}`).value = 'TOTAL GENERAL';
+      wsCons.getCell(`E${brTotalRow}`).value = sortedBranches.length > 0
+        ? { formula: `SUM(E3:E${brTotalRow - 1})` }
+        : 0;
+      [`D${brTotalRow}`, `E${brTotalRow}`].forEach(addr => {
+        const c = wsCons.getCell(addr);
+        c.fill = totalFill;
+        c.font = { bold: true, color: { argb: 'FF8B0000' } };
+        c.border = thinBorder;
+      });
+      wsCons.getCell(`E${brTotalRow}`).numFmt = '#,##0';
+
+      wsCons.getColumn(1).width = 34;
+      wsCons.getColumn(2).width = 26;
+      wsCons.getColumn(3).width = 5;
+      wsCons.getColumn(4).width = 30;
+      wsCons.getColumn(5).width = 26;
+
+      // Generar buffer descargable
+      const buffer = await wb.xlsx.writeBuffer();
+      generatedBlob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      generatedFilename = `${oeaSheetName.replace(/\s+/g, '_')}.xlsx`;
+      downloadBtn.disabled = false;
+
+      // Actualizar métricas y validaciones en pantalla
+      document.getElementById('statRows').textContent = processedRows.length;
+      document.getElementById('statSheet').textContent = oeaSheetName;
+      document.getElementById('statOk').textContent = okCount;
+      document.getElementById('statErr').textContent = errCount;
+      document.getElementById('statRefs').textContent = sortedRefs.length;
+      document.getElementById('statBranches').textContent = sortedBranches.length;
+
+      const valList = document.getElementById('validationList');
+      valList.innerHTML = '';
+      const checks = [
+        { ok: true, text: `✓ 31 columnas exactas extraídas + columna dinámica ERRORES.` },
+        { ok: true, text: `✓ Fechas limpiadas sin formato de hora (dd/mm/yyyy).` },
+        { ok: true, text: `✓ Fórmulas dinámicas activas en Cif Pesos, Arancel + Iva, CIF + Arancel y Totales.` },
+        { ok: true, text: `✓ Columna ERRORES construida con fórmula Excel dinámica (no valores estáticos).` },
+        { ok: true, text: `✓ Hoja "${oeaSheetName}" y hoja "CONSOLIDADO" con SUMIF dinámico creadas.` },
+        {
+          ok: missingCols.length === 0,
+          text: missingCols.length === 0
+            ? '✓ Todas las columnas requeridas existían en el archivo origen.'
+            : `⚠ Columnas no halladas en origen (quedaron vacías sin inventar datos): ${missingCols.join(', ')}`
+        }
+      ];
+      checks.forEach(ch => {
+        const li = document.createElement('li');
+        if (!ch.ok) li.classList.add('warn');
+        li.textContent = ch.text;
+        valList.appendChild(li);
+      });
+
+      // Render vista previa
+      const table = document.getElementById('previewTable');
+      let html = '<thead><tr>' + HEADERS.map(h => `<th>${h}</th>`).join('') + '</tr></thead><tbody>';
+      processedRows.slice(0, 50).forEach(r => {
+        html += '<tr>';
+        for (let i = 0; i < 31; i++) {
+          let val = r.values[i];
+          if (val instanceof Date) val = formatDateDisplay(val);
+          else if (typeof val === 'number') val = val.toLocaleString('es-CO', { maximumFractionDigits: 2 });
+          else if (val === null || val === undefined) val = '';
+          html += `<td>${String(val).replace(/</g, '&lt;')}</td>`;
+        }
+        const badge = r.errPreview === 'OK'
+          ? '<span class="badge-ok">OK</span>'
+          : `<span class="badge-err">${r.errPreview.replace(/</g, '&lt;')}</span>`;
+        html += `<td>${badge}</td></tr>`;
+      });
+      html += '</tbody>';
+      table.innerHTML = html;
+
+      resultsSection.classList.remove('hidden');
+      statusMsg.textContent = `Proceso completado correctamente. Listo para descargar "${generatedFilename}".`;
+    } catch (err) {
+      statusMsg.textContent = `Error durante el procesamiento: ${err.message}`;
+      console.error(err);
+    }
+  });
+
+  downloadBtn.addEventListener('click', () => {
+    if (!generatedBlob) return;
+    const url = URL.createObjectURL(generatedBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = generatedFilename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+})();
+</script>
+</body>
+</html>
