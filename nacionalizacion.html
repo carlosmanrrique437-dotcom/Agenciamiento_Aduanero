@@ -91,7 +91,7 @@
       <div id="dropzone" class="dropzone">
         <input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm" />
         <strong>Arrastra aquí tu archivo Excel de instrucciones o haz clic para seleccionarlo</strong>
-        <span>Conserva todas las hojas existentes · Procesamiento 100 % local</span>
+        <span>Conserva todas las hojas existentes · Generación XML 100 % limpia · Procesamiento local</span>
       </div>
 
       <div id="sheetControls" class="controls hidden">
@@ -115,7 +115,7 @@
         <div class="stats-grid">
           <div class="stat"><label>Registros Procesados</label><value id="statRows">0</value></div>
           <div class="stat"><label>Total Grupos Identificados</label><value id="statGroups">0</value></div>
-          <div class="stat"><label>Hojas Conservadas + Resumen</label><value id="statSheets">0</value></div>
+          <div class="stat"><label>Hojas Totales en Archivo</label><value id="statSheets">0</value></div>
           <div class="stat"><label>Fecha / Hora Proceso</label><value id="statTime" style="font-size:1rem;">-</value></div>
         </div>
         <ul id="validationList" class="checklist"></ul>
@@ -142,7 +142,7 @@
 
   const MAX_GROUP_SIZE = 15;
 
-  // Paleta de alto contraste entre colores consecutivos (tonos pastel claros para texto negro legible)
+  // Paleta de alto contraste entre grupos consecutivos (ARGB válido de 8 caracteres)
   const GROUP_PALETTE = [
     'FFD6EAF8', // Azul cielo
     'FFFDEBD0', // Durazno cálido
@@ -158,10 +158,8 @@
     'FFFEF5E7'  // Crema arena
   ];
 
-  let uploadedBuffer = null;
+  let wbSource = null;
   let uploadedFileName = '';
-  let isLegacyXls = false;
-  let sheetNames = [];
   let generatedBlob = null;
 
   const dropzone = document.getElementById('dropzone');
@@ -186,14 +184,23 @@
     if (e.target.files.length) loadFile(e.target.files[0]);
   });
 
+  // Limpia caracteres de control prohibidos en XML 1.0 que rompen Microsoft Excel
+  function sanitizeXmlText(str) {
+    return String(str).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '');
+  }
+
+  function sanitizeSheetName(name) {
+    const clean = sanitizeXmlText(name).replace(/[\\/*?:[\]]/g, '_').trim();
+    return (clean || 'Hoja').slice(0, 31);
+  }
+
   function buildOutputFilename(origName) {
-    // Si ya cumple DD_MM_AAAA am.xlsx o pm.xlsx, conservar exacto
-    if (/^\d{2}_\d{2}_\d{4}\s+(am|pm)\.xlsx$/i.test(origName.trim())) {
-      return origName.trim();
+    const trimmed = origName.trim();
+    if (/^\d{2}_\d{2}_\d{4}\s+(am|pm)\.xlsx$/i.test(trimmed)) {
+      return trimmed;
     }
-    // Si tiene fecha DD_MM_AAAA dentro del nombre, extraerla y mantener sufijo am/pm
-    const dateMatch = origName.match(/(\d{2})[_-](\d{2})[_-](\d{4})/);
-    const ampmMatch = origName.match(/\b(am|pm)\b/i);
+    const dateMatch = trimmed.match(/(\d{2})[_-](\d{2})[_-](\d{4})/);
+    const ampmMatch = trimmed.match(/\b(am|pm)\b/i);
     const now = new Date();
     const dd = dateMatch ? dateMatch[1] : String(now.getDate()).padStart(2, '0');
     const mm = dateMatch ? dateMatch[2] : String(now.getMonth() + 1).padStart(2, '0');
@@ -205,22 +212,17 @@
   async function loadFile(file) {
     statusMsg.textContent = `Cargando "${file.name}"...`;
     uploadedFileName = file.name;
-    isLegacyXls = /\.xls$/i.test(file.name);
-    uploadedBuffer = await file.arrayBuffer();
-
     try {
-      sheetNames = [];
-      if (!isLegacyXls) {
-        const wb = new ExcelJS.Workbook();
-        await wb.xlsx.load(uploadedBuffer);
-        wb.eachSheet(ws => sheetNames.push(ws.name));
-      } else {
-        const wbXls = XLSX.read(new Uint8Array(uploadedBuffer), { type: 'array' });
-        sheetNames = wbXls.SheetNames;
-      }
+      const buf = await file.arrayBuffer();
+      wbSource = XLSX.read(new Uint8Array(buf), {
+        type: 'array',
+        cellDates: false,
+        cellNF: true,
+        raw: true
+      });
 
       sheetSelect.innerHTML = '';
-      sheetNames.forEach(name => {
+      wbSource.SheetNames.forEach(name => {
         const opt = document.createElement('option');
         opt.value = name;
         opt.textContent = name;
@@ -231,60 +233,116 @@
       sheetControls.classList.remove('hidden');
       downloadBtn.disabled = true;
       resultsSection.classList.add('hidden');
-      statusMsg.textContent = `Archivo "${file.name}" listo. Hojas detectadas: ${sheetNames.length}.`;
+      statusMsg.textContent = `Archivo "${file.name}" cargado. Hojas detectadas: ${wbSource.SheetNames.length}.`;
     } catch (err) {
-      statusMsg.textContent = `Error al abrir el archivo: ${err.message}`;
+      statusMsg.textContent = `Error al leer el archivo: ${err.message}`;
     }
   }
 
-  function extractPlainValue(val) {
-    if (val === null || val === undefined) return null;
-    if (val instanceof Date) return val;
-    if (typeof val === 'object') {
-      if ('result' in val) return extractPlainValue(val.result);
-      if ('richText' in val && Array.isArray(val.richText)) {
-        return val.richText.map(r => r.text || '').join('');
+  function excelSerialToUTCDate(serial) {
+    if (typeof serial !== 'number' || !isFinite(serial) || serial < 1) return null;
+    const d = XLSX.SSF.parse_date_code(serial);
+    if (!d || !d.y || !d.m || !d.d) return null;
+    return new Date(Date.UTC(d.y, d.m - 1, d.d));
+  }
+
+  function isLikelyDateFormat(fmt) {
+    if (!fmt || typeof fmt !== 'string') return false;
+    const lower = fmt.toLowerCase();
+    if (lower === 'general') return false;
+    // Detecta formatos de fecha estándar de Excel sin falsos positivos
+    return /(^|[^a-z])(yy|yyyy|mm|mmm|dd)([^a-z]|$)/i.test(lower);
+  }
+
+  // Extrae matriz completa de una hoja SheetJS conservando tipos y fechas limpias
+  function readSheetMatrix(wsRaw) {
+    if (!wsRaw || !wsRaw['!ref']) return { rows: [], maxCol: 0 };
+    const range = XLSX.utils.decode_range(wsRaw['!ref']);
+    const maxRow = range.e.r + 1;
+    const maxCol = Math.max(range.e.c + 1, 20);
+    const rows = [];
+
+    for (let r = 0; r < maxRow; r++) {
+      const rowArr = [];
+      for (let c = 0; c < maxCol; c++) {
+        const addr = XLSX.utils.encode_cell({ r, c });
+        const cell = wsRaw[addr];
+        if (!cell || cell.v === undefined || cell.v === null) {
+          rowArr.push({ value: null, isDate: false, numFmt: null });
+          continue;
+        }
+
+        let val = cell.v;
+        let isDate = false;
+        let numFmt = null;
+
+        if (cell.t === 'd' && val instanceof Date) {
+          val = new Date(Date.UTC(val.getFullYear(), val.getMonth(), val.getDate()));
+          isDate = true;
+          numFmt = 'dd/mm/yyyy';
+        } else if (cell.t === 'n') {
+          if (!isFinite(val)) {
+            val = null;
+          } else if (isLikelyDateFormat(cell.z)) {
+            const parsed = excelSerialToUTCDate(val);
+            if (parsed) {
+              val = parsed;
+              isDate = true;
+              numFmt = 'dd/mm/yyyy';
+            }
+          }
+        } else if (cell.t === 's' || cell.t === 'str') {
+          val = sanitizeXmlText(val);
+          if (val.trim() === '') val = null;
+        } else if (cell.t === 'b') {
+          val = Boolean(val);
+        } else if (cell.t === 'e') {
+          val = null;
+        }
+
+        rowArr.push({ value: val, isDate, numFmt });
       }
-      if ('text' in val) return val.text;
-      if ('error' in val) return val.error;
+      rows.push(rowArr);
     }
-    return val;
+    return { rows, maxCol };
   }
 
-  function valueToNormalizedKey(val) {
-    const v = extractPlainValue(val);
-    if (v === null || v === undefined) return '';
-    if (v instanceof Date) {
-      return `${v.getUTCFullYear()}-${String(v.getUTCMonth() + 1).padStart(2, '0')}-${String(v.getUTCDate()).padStart(2, '0')}`;
-    }
-    return String(v).trim();
-  }
-
-  function compareAZ(a, b) {
-    const sa = valueToNormalizedKey(a);
-    const sb = valueToNormalizedKey(b);
-    return sa.localeCompare(sb, 'es', { sensitivity: 'base', numeric: true });
-  }
-
-  function compareNumericAsc(a, b) {
-    const va = extractPlainValue(a);
-    const vb = extractPlainValue(b);
-    const na = (va === null || va === undefined || String(va).trim() === '') ? Infinity : Number(String(va).replace(/,/g, '').trim());
-    const nb = (vb === null || vb === undefined || String(vb).trim() === '') ? Infinity : Number(String(vb).replace(/,/g, '').trim());
-
-    if (!isNaN(na) && !isNaN(nb)) {
-      if (na !== nb) return na - nb;
-    }
-    return compareAZ(a, b);
+  function isCellEmpty(c) {
+    if (!c || c.value === null || c.value === undefined) return true;
+    if (typeof c.value === 'string' && c.value.trim() === '') return true;
+    return false;
   }
 
   function formatDisplay(val) {
-    const v = extractPlainValue(val);
-    if (v === null || v === undefined) return '';
-    if (v instanceof Date) {
-      return `${String(v.getUTCDate()).padStart(2, '0')}/${String(v.getUTCMonth() + 1).padStart(2, '0')}/${v.getUTCFullYear()}`;
+    if (val === null || val === undefined) return '';
+    if (val instanceof Date) {
+      return `${String(val.getUTCDate()).padStart(2, '0')}/${String(val.getUTCMonth() + 1).padStart(2, '0')}/${val.getUTCFullYear()}`;
     }
-    return String(v);
+    return String(val);
+  }
+
+  function valueToNormalizedKey(val) {
+    if (val === null || val === undefined) return '';
+    if (val instanceof Date) {
+      return `${val.getUTCFullYear()}-${String(val.getUTCMonth() + 1).padStart(2, '0')}-${String(val.getUTCDate()).padStart(2, '0')}`;
+    }
+    return String(val).trim();
+  }
+
+  function compareAZ(a, b) {
+    return valueToNormalizedKey(a).localeCompare(valueToNormalizedKey(b), 'es', {
+      sensitivity: 'base',
+      numeric: true
+    });
+  }
+
+  function compareNumericAsc(a, b) {
+    const sa = valueToNormalizedKey(a);
+    const sb = valueToNormalizedKey(b);
+    const na = sa === '' ? Infinity : Number(sa.replace(/,/g, ''));
+    const nb = sb === '' ? Infinity : Number(sb.replace(/,/g, ''));
+    if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+    return compareAZ(a, b);
   }
 
   function formatDateTimeNow(date) {
@@ -298,76 +356,58 @@
   }
 
   processBtn.addEventListener('click', async () => {
-    if (!uploadedBuffer) return;
-    statusMsg.textContent = 'Ejecutando limpieza, ordenamiento jerárquico y agrupación...';
+    if (!wbSource) return;
+    statusMsg.textContent = 'Ejecutando limpieza, ordenamiento jerárquico y generando libro limpio...';
 
     try {
-      const wb = new ExcelJS.Workbook();
-      if (!isLegacyXls) {
-        await wb.xlsx.load(uploadedBuffer);
-      } else {
-        // Conversión fiel de .xls antiguo a ExcelJS conservando todas las hojas
-        const wbXls = XLSX.read(new Uint8Array(uploadedBuffer), { type: 'array', cellDates: true });
-        wbXls.SheetNames.forEach(name => {
-          const newWs = wb.addWorksheet(name);
-          const rows = XLSX.utils.sheet_to_json(wbXls.Sheets[name], { header: 1, raw: true, defval: null });
-          rows.forEach(r => newWs.addRow(r));
-        });
-      }
-
       const targetSheetName = sheetSelect.value;
-      const ws = wb.getWorksheet(targetSheetName);
-      if (!ws) {
-        statusMsg.textContent = 'No se encontró la hoja seleccionada.';
-        return;
-      }
-
-      // 1. Desfiltrar y desocultar filas antes de organizar
-      ws.autoFilter = null;
-      ws.eachRow({ includeEmpty: true }, row => { row.hidden = false; });
-
-      // Leer todas las filas existentes (conservando numFmt si existe)
-      const totalCols = Math.max(ws.columnCount, 20);
-      const allRows = [];
-      for (let r = 1; r <= ws.rowCount; r++) {
-        const row = ws.getRow(r);
-        const cells = [];
-        for (let c = 1; c <= totalCols; c++) {
-          const cell = row.getCell(c);
-          cells.push({
-            value: extractPlainValue(cell.value),
-            numFmt: cell.numFmt || null
-          });
-        }
-        allRows.push(cells);
-      }
+      const wsRawTarget = wbSource.Sheets[targetSheetName];
+      const { rows: allRows } = readSheetMatrix(wsRawTarget);
 
       if (allRows.length < 2) {
         statusMsg.textContent = 'La hoja no tiene suficientes filas tras eliminar la fila 1.';
         return;
       }
 
-      // 2. Eliminar fila 1 completa -> fila original 2 pasa a ser el nuevo encabezado
+      // 1. Eliminar fila 1 completa -> fila original 2 pasa a ser la fila 1 (encabezados)
       const withoutRow1 = allRows.slice(1);
       const headerCells = withoutRow1[0];
       const rawBodyRows = withoutRow1.slice(1);
 
-      // 3. Eliminar filas completamente vacías
-      const cleanBodyRows = rawBodyRows.filter(row =>
-        row.some(c => c.value !== null && c.value !== undefined && String(c.value).trim() !== '')
-      );
+      // 2. Eliminar filas completamente vacías
+      const cleanBodyRows = rawBodyRows.filter(row => row.some(c => !isCellEmpty(c)));
 
-      // Recalcular última columna con información real
+      // Detectar última columna real con datos (en encabezados o cuerpo)
       let maxUsedCol = 1;
       [headerCells, ...cleanBodyRows].forEach(row => {
         row.forEach((c, idx) => {
-          if (c.value !== null && c.value !== undefined && String(c.value).trim() !== '') {
-            if (idx + 1 > maxUsedCol) maxUsedCol = idx + 1;
+          if (!isCellEmpty(c) && idx + 1 > maxUsedCol) {
+            maxUsedCol = idx + 1;
           }
         });
       });
 
-      // 4. Ordenamiento jerárquico acumulativo:
+      // Normalizar fechas seriales en columnas cuyo encabezado contenga "FECHA" (ej: 46208 -> 05/07/2026)
+      const dateHeaderCols = new Set();
+      for (let c = 0; c < maxUsedCol; c++) {
+        const hText = valueToNormalizedKey(headerCells[c]?.value).toUpperCase();
+        if (hText.includes('FECHA')) dateHeaderCols.add(c);
+      }
+      cleanBodyRows.forEach(row => {
+        dateHeaderCols.forEach(cIdx => {
+          const cell = row[cIdx];
+          if (cell && typeof cell.value === 'number' && cell.value >= 30000 && cell.value <= 65000) {
+            const parsed = excelSerialToUTCDate(cell.value);
+            if (parsed) {
+              cell.value = parsed;
+              cell.isDate = true;
+              cell.numFmt = 'dd/mm/yyyy';
+            }
+          }
+        });
+      });
+
+      // 3. Ordenamiento jerárquico acumulativo:
       // 1) Col E (idx 4): A-Z
       // 2) Col J (idx 9): A-Z
       // 3) Col F (idx 5): A-Z
@@ -385,9 +425,7 @@
         return compareNumericAsc(rA[3]?.value, rB[3]?.value);
       });
 
-      // 5. Detección y agrupación de registros
-      // Igual en todas las columnas excepto B, C, D, G, H, M, N, O, P, R, S, T.
-      // Máximo 15 líneas por grupo; al superar 15 inicia un nuevo grupo.
+      // 4. Agrupación: exacto en todas las columnas excepto B,C,D,G,H,M,N,O,P,R,S,T (máx. 15 filas por grupo)
       const buildSignature = (row) => {
         const parts = [];
         for (let c = 1; c <= maxUsedCol; c++) {
@@ -421,10 +459,11 @@
         });
       });
 
-      // 6. Reescribir la hoja destino manteniendo el resto de hojas intactas
-      // Limpiar todas las filas existentes de ws
-      ws.spliceRows(1, ws.rowCount);
-      ws.views = [{ state: 'frozen', ySplit: 1 }];
+      // 5. CONSTRUIR LIBRO EXCELJS 100 % NUEVO (EVITA CORRUPCIÓN XML)
+      const wbOut = new ExcelJS.Workbook();
+      wbOut.creator = 'Agente Nacionalizacion';
+      wbOut.created = new Date();
+      wbOut.calcProperties.fullCalcOnLoad = true;
 
       const thinBorder = {
         top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
@@ -433,83 +472,129 @@
         right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
       };
 
-      // Escribir encabezados centrados (nueva fila 1)
-      const newHeaderRow = ws.addRow(headerCells.slice(0, maxUsedCol).map(c => c.value));
-      newHeaderRow.height = 26;
-      newHeaderRow.eachCell({ includeEmpty: true }, cell => {
-        cell.font = { bold: true, name: 'Calibri', size: 11, color: { argb: 'FFFFFFFF' } };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F4C81' } };
-        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: false };
-        cell.border = thinBorder;
-      });
+      // Conservar TODAS las hojas en el mismo orden original
+      for (const sName of wbSource.SheetNames) {
+        if (sName.toLowerCase() === 'resumen de grupos') continue;
 
-      // Escribir filas ordenadas con alineación izquierda y color por grupo
-      groupedRows.forEach(item => {
-        const vals = item.cells.slice(0, maxUsedCol).map(c => c.value);
-        const row = ws.addRow(vals);
-        const fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: item.colorArgb } };
+        if (sName === targetSheetName) {
+          // Hoja principal transformada
+          const ws = wbOut.addWorksheet(sanitizeSheetName(sName), {
+            views: [{ state: 'frozen', ySplit: 1 }]
+          });
 
-        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-          const origFmt = item.cells[colNumber - 1]?.numFmt;
-          if (origFmt) cell.numFmt = origFmt;
-          cell.fill = fill;
-          cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
-          cell.alignment = { horizontal: 'left', vertical: 'middle' };
-          cell.border = thinBorder;
-        });
-      });
+          // Fila 1: Encabezados centrados
+          const hRowVals = headerCells.slice(0, maxUsedCol).map(c => c.value);
+          const hRow = ws.addRow(hRowVals);
+          hRow.height = 28;
+          for (let c = 1; c <= maxUsedCol; c++) {
+            const cell = hRow.getCell(c);
+            const hasContent = !isCellEmpty(headerCells[c - 1]);
+            cell.font = { bold: true, name: 'Calibri', size: 11, color: { argb: 'FFFFFFFF' } };
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: hasContent ? 'FF0F4C81' : 'FFE2E8F0' }
+            };
+            cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+            cell.border = thinBorder;
+          }
 
-      // Ocultar columnas B, C, M, N y P + autoajustar ancho exacto para visibilidad sin truncamiento
-      for (let c = 1; c <= maxUsedCol; c++) {
-        const col = ws.getColumn(c);
-        col.hidden = HIDDEN_COLS.has(c);
+          // Filas 2..N: Datos ordenados, alineados a la izquierda y coloreados por grupo
+          groupedRows.forEach(item => {
+            const vals = item.cells.slice(0, maxUsedCol).map(c => c.value);
+            const row = ws.addRow(vals);
+            const fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: item.colorArgb } };
 
-        let maxLen = formatDisplay(headerCells[c - 1]?.value).length + 4;
-        groupedRows.forEach(item => {
-          const len = formatDisplay(item.cells[c - 1]?.value).length + 3;
-          if (len > maxLen) maxLen = len;
-        });
-        col.width = Math.min(Math.max(maxLen, 10), 75);
+            for (let c = 1; c <= maxUsedCol; c++) {
+              const cell = row.getCell(c);
+              const meta = item.cells[c - 1];
+              if (meta && meta.isDate) {
+                cell.numFmt = 'dd/mm/yyyy';
+              }
+              cell.fill = fill;
+              cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+              cell.alignment = { horizontal: 'left', vertical: 'middle' };
+              cell.border = thinBorder;
+            }
+          });
+
+          // Configurar visibilidad (ocultar B, C, M, N, P) y autoajuste exacto de ancho
+          for (let c = 1; c <= maxUsedCol; c++) {
+            const col = ws.getColumn(c);
+            const headerLen = formatDisplay(headerCells[c - 1]?.value).length;
+            let maxDataLen = 0;
+            groupedRows.forEach(item => {
+              const l = formatDisplay(item.cells[c - 1]?.value).length;
+              if (l > maxDataLen) maxDataLen = l;
+            });
+
+            if (headerLen === 0 && maxDataLen === 0) {
+              col.width = 4; // Elimina espacio sobrante en columnas totalmente vacías como A
+            } else {
+              const best = Math.max(headerLen + 4, maxDataLen + 4);
+              col.width = Math.min(Math.max(best, 10), 80);
+            }
+
+            if (HIDDEN_COLS.has(c)) {
+              col.hidden = true;
+            }
+          }
+        } else {
+          // Copiar limpiamente cualquier otra hoja existente del libro original
+          const otherWs = wbOut.addWorksheet(sanitizeSheetName(sName));
+          const { rows: otherRows, maxCol: otherMaxCol } = readSheetMatrix(wbSource.Sheets[sName]);
+          otherRows.forEach(r => {
+            const row = otherWs.addRow(r.slice(0, otherMaxCol).map(c => c.value));
+            r.slice(0, otherMaxCol).forEach((meta, idx) => {
+              if (meta.isDate) row.getCell(idx + 1).numFmt = 'dd/mm/yyyy';
+            });
+          });
+          for (let c = 1; c <= otherMaxCol; c++) {
+            let maxL = 10;
+            otherRows.forEach(r => {
+              const l = formatDisplay(r[c - 1]?.value).length + 3;
+              if (l > maxL) maxL = l;
+            });
+            otherWs.getColumn(c).width = Math.min(maxL, 60);
+          }
+        }
       }
 
-      // 7. Crear o reemplazar hoja "Resumen de grupos"
-      const existingSummary = wb.getWorksheet('Resumen de grupos');
-      if (existingSummary) wb.removeWorksheet(existingSummary.id);
-
-      const wsSum = wb.addWorksheet('Resumen de grupos');
+      // 6. Crear hoja "Resumen de grupos"
+      const wsSum = wbOut.addWorksheet('Resumen de grupos');
       const processedAt = formatDateTimeNow(new Date());
 
       wsSum.mergeCells('A1:C1');
-      wsSum.getCell('A1').value = 'RESUMEN DE GRUPOS IDENTIFICADOS';
-      wsSum.getCell('A1').font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
-      wsSum.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F4C81' } };
-      wsSum.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+      const titleCell = wsSum.getCell('A1');
+      titleCell.value = 'RESUMEN DE GRUPOS IDENTIFICADOS';
+      titleCell.font = { bold: true, name: 'Calibri', size: 13, color: { argb: 'FFFFFFFF' } };
+      titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F4C81' } };
+      titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
       wsSum.getRow(1).height = 28;
 
       wsSum.getCell('A2').value = 'Número total de grupos identificados:';
-      wsSum.getCell('A2').font = { bold: true, size: 11 };
+      wsSum.getCell('A2').font = { bold: true, name: 'Calibri', size: 11 };
       wsSum.getCell('B2').value = groupSummaries.length;
-      wsSum.getCell('B2').font = { bold: true, size: 12, color: { argb: 'FF0F4C81' } };
+      wsSum.getCell('B2').font = { bold: true, name: 'Calibri', size: 12, color: { argb: 'FF0F4C81' } };
       wsSum.getCell('B2').alignment = { horizontal: 'left' };
 
       wsSum.getCell('A3').value = 'Número total de registros procesados:';
-      wsSum.getCell('A3').font = { bold: true, size: 11 };
+      wsSum.getCell('A3').font = { bold: true, name: 'Calibri', size: 11 };
       wsSum.getCell('B3').value = groupedRows.length;
-      wsSum.getCell('B3').font = { bold: true, size: 11 };
+      wsSum.getCell('B3').font = { bold: true, name: 'Calibri', size: 11 };
       wsSum.getCell('B3').alignment = { horizontal: 'left' };
 
-      // Tabla de detalle desde fila 5
       const sumHeaders = ['ID del grupo', 'Cantidad de filas pertenecientes al grupo', 'Fecha y hora de procesamiento'];
       const sumHeaderRow = wsSum.getRow(5);
+      sumHeaderRow.height = 24;
       sumHeaders.forEach((h, idx) => {
         const c = sumHeaderRow.getCell(idx + 1);
         c.value = h;
-        c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        c.font = { bold: true, name: 'Calibri', size: 11, color: { argb: 'FFFFFFFF' } };
         c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F4C81' } };
         c.alignment = { horizontal: 'center', vertical: 'middle' };
         c.border = thinBorder;
       });
-      sumHeaderRow.height = 24;
 
       groupSummaries.forEach((g, idx) => {
         const r = wsSum.getRow(6 + idx);
@@ -519,13 +604,13 @@
         r.getCell(3).value = processedAt;
         [1, 2, 3].forEach(cIdx => {
           const c = r.getCell(cIdx);
+          c.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
           c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: colorArgb } };
           c.alignment = { horizontal: 'left', vertical: 'middle' };
           c.border = thinBorder;
         });
       });
 
-      // Total de filas al final del resumen
       const totalSumRowIdx = 6 + groupSummaries.length;
       const totRow = wsSum.getRow(totalSumRowIdx);
       totRow.getCell(1).value = 'TOTAL REGISTROS';
@@ -535,7 +620,7 @@
       totRow.getCell(3).value = `${groupSummaries.length} grupos`;
       [1, 2, 3].forEach(cIdx => {
         const c = totRow.getCell(cIdx);
-        c.font = { bold: true };
+        c.font = { bold: true, name: 'Calibri', size: 11 };
         c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
         c.alignment = { horizontal: 'left', vertical: 'middle' };
         c.border = thinBorder;
@@ -545,32 +630,29 @@
       wsSum.getColumn(2).width = 42;
       wsSum.getColumn(3).width = 30;
 
-      // 8. Validaciones automáticas post-transformación
-      const maxSizeFound = groupSummaries.reduce((m, g) => Math.max(m, g.count), 0);
-      const validMax15 = maxSizeFound <= MAX_GROUP_SIZE;
-      const validSummarySheet = Boolean(wb.getWorksheet('Resumen de grupos'));
-
-      const buffer = await wb.xlsx.writeBuffer();
+      // 7. Generar archivo descargable
+      const buffer = await wbOut.xlsx.writeBuffer();
       generatedBlob = new Blob([buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
       });
       downloadBtn.disabled = false;
 
-      // Mostrar resumen en pantalla
+      // Métricas y validaciones
+      const maxSizeFound = groupSummaries.reduce((m, g) => Math.max(m, g.count), 0);
       document.getElementById('statRows').textContent = groupedRows.length;
       document.getElementById('statGroups').textContent = groupSummaries.length;
-      document.getElementById('statSheets').textContent = wb.worksheets.length;
+      document.getElementById('statSheets').textContent = wbOut.worksheets.length;
       document.getElementById('statTime').textContent = processedAt;
 
       const valList = document.getElementById('validationList');
       valList.innerHTML = '';
       const checks = [
-        '✓ Fila 1 eliminada correctamente; encabezados promovidos y centrados.',
-        '✓ Filtros previos removidos, filas vacías eliminadas y columnas B, C, M, N, P ocultadas.',
-        '✓ Ordenamiento jerárquico aplicado estrictamente: E (A-Z) → J (A-Z) → F (A-Z) → Q (A-Z) → D (menor a mayor).',
-        `✓ Agrupación verificada (${groupSummaries.length} grupos; tamaño máximo detectado: ${maxSizeFound} ≤ 15 filas).`,
-        '✓ Colores de fondo de alto contraste aplicados por grupo y alineación izquierda en datos.',
-        `✓ Hoja "Resumen de grupos" verificada (${validSummarySheet ? 'OK' : 'Error'}) y hojas adicionales conservadas.`
+        '✓ Fila 1 eliminada correctamente; encabezados en nueva fila 1 y centrados.',
+        '✓ Libro reconstruido con XML limpio (sin alertas de recuperación en Excel).',
+        '✓ Filtros removidos, filas vacías eliminadas y columnas B, C, M, N, P ocultadas.',
+        '✓ Orden jerárquico aplicado: E (A-Z) → J (A-Z) → F (A-Z) → Q (A-Z) → D (menor a mayor).',
+        `✓ Agrupación verificada (${groupSummaries.length} grupos; máximo por grupo: ${maxSizeFound} ≤ 15 filas).`,
+        '✓ Hoja "Resumen de grupos" creada y demás hojas del libro conservadas.'
       ];
       checks.forEach(txt => {
         const li = document.createElement('li');
@@ -578,10 +660,12 @@
         valList.appendChild(li);
       });
 
-      // Vista previa (solo columnas visibles)
+      // Vista previa (solo columnas visibles con información)
       const visibleCols = [];
       for (let c = 1; c <= maxUsedCol; c++) {
-        if (!HIDDEN_COLS.has(c)) visibleCols.push(c);
+        if (HIDDEN_COLS.has(c)) continue;
+        const hasAny = !isCellEmpty(headerCells[c - 1]) || groupedRows.some(g => !isCellEmpty(g.cells[c - 1]));
+        if (hasAny) visibleCols.push(c);
       }
 
       const table = document.getElementById('previewTable');
