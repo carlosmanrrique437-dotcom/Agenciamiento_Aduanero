@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Suite de Automatización Comex</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body {
+      min-height: 100vh; background: #0f172a; color: #f8fafc;
+      display: flex; align-items: center; justify-content: center; padding: 24px;
+    }
+    .wrap { max-width: 880px; width: 100%; }
+    h1 { font-size: 2rem; margin-bottom: 8px; }
+    .sub { color: #94a3b8; margin-bottom: 32px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+    .card {
+      background: #1e293b; border: 1px solid #334155; border-radius: 16px;
+      padding: 28px; text-decoration: none; color: inherit; transition: 0.2s;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
+    }
+    .card:hover { transform: translateY(-4px); border-color: #60a5fa; box-shadow: 0 12px 30px rgba(0,0,0,0.35); }
+    .tag { display: inline-block; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px; width: fit-content; }
+    .tag-red { background: rgba(220,38,38,0.2); color: #fca5a5; }
+    .tag-blue { background: rgba(37,99,235,0.25); color: #93c5fd; }
+    .card h2 { font-size: 1.25rem; margin-top: 8px; }
+    .card p { font-size: 0.92rem; color: #cbd5e1; line-height: 1.5; }
+    .cta { font-weight: 600; color: #60a5fa; font-size: 0.92rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Automatización de Reportes Excel</h1>
+    <p class="sub">Herramientas 100 % locales en navegador · Sin servidores externos · Fórmulas nativas recalculables.</p>
+    <div class="grid">
+      <a class="card" href="./reporte-oea.html">
+        <div>
+          <span class="tag tag-red">OEA + CONSOLIDADO</span>
+          <h2>Generador de Reporte OEA</h2>
+          <p>Extrae las 31 columnas especificadas, calcula CIF/Arancel/IVA con fórmulas editables, audita vacíos dinámicamente en ERRORES y genera la hoja CONSOLIDADO con SUMIF.</p>
+        </div>
+        <span class="cta">Abrir herramienta →</span>
+      </a>
+      <a class="card" href="./nacionalizacion.html">
+        <div>
+          <span class="tag tag-blue">NACIONALIZACIÓN</span>
+          <h2>Rompimiento de Instrucciones</h2>
+          <p>Elimina fila 1, oculta columnas configuradas, ordena jerárquicamente (E → J → F → Q → D), agrupa en bloques de hasta 15 líneas con color y crea el Resumen de grupos.</p>
+        </div>
+        <span class="cta">Abrir herramienta →</span>
+      </a>
+    </div>
+  </div>
+</body>
+</html>
